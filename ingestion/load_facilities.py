@@ -43,6 +43,7 @@ if parts:
 
 seed = gpd.read_file("data/raw/osm/facilities_seed.gpkg")
 seed = seed.rename(columns={"osm_id": "osm_key"})
+seed = seed[~seed["osm_key"].isin(["seed/0", "seed/2"])]
 seed["area_m2"] = None
 rows.append(seed[["osm_key", "name", "ftype", "area_m2", "geometry"]])
 
