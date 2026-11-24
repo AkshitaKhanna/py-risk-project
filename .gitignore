@@ -16,3 +16,4 @@ artifacts/
 
 .ipynb_checkpoints/
 .venv/
+cache/
