@@ -1,5 +1,3 @@
-Here is the complete, copy-paste-ready **`README.md`** file with all four sections included (Project Overview, Tech Stack, Quickstart Commands, and the 6-route API Endpoints Table).
-
 ### 1. Copy & Paste into `README.md` (or run the PowerShell block below)
 
 ```markdown
