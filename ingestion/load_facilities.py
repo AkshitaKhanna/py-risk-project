@@ -58,7 +58,7 @@ fac.to_sql("facilities_stage", engine, if_exists="replace", index=False, chunksi
 
 sql = """
 INSERT INTO facilities (osm_key, name, ftype, area_m2, geom, geom_utm)
-SELECT osm_key, name, ftype, area_m2, g, ST_Transform(g, 32643)
+SELECT osm_key, name, ftype, NULLIF(TRIM(area_m2::text), '')::double precision, g, ST_Transform(g, 32643)
 FROM (SELECT *, ST_SetSRID(ST_MakePoint(longitude, latitude), 4326) AS g FROM facilities_stage) s
 ON CONFLICT (osm_key) DO NOTHING;
 """

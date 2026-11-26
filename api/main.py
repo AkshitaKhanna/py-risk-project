@@ -1,11 +1,13 @@
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from configs.db import get_engine
+from api.schemas import HotspotOut, SummaryOut
 
 app = FastAPI(title="Pyrisk API")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -22,18 +24,26 @@ def health():
     return {"status": "ok"}
 
 
-@app.get("/hotspots")
-def hotspots(limit: int = Query(500, le=5000), days: int = 30, rule_class: str | None = None, min_score: float = 0):
+@app.get("/hotspots", response_model=list[HotspotOut])
+def hotspots(
+    limit: int = Query(500, le=5000),
+    days: int = 30,
+    rule_class: str | None = None,
+    risk_band: str | None = None,
+    min_score: float = 0,
+):
     q = """
         SELECT id, latitude, longitude, acq_ts, satellite, frp, brightness_k, confidence,
-               dist_facility_m, facility_id, days_30d, rule_class, risk_score, risk_band
+               dist_facility_m, facility_id, days_30d, rule_class, risk_score, risk_band,
+               ml_pred_label, ml_risk_prob, shap_top_feature
         FROM hotspots
         WHERE acq_ts > (SELECT max(acq_ts) FROM hotspots) - make_interval(days => :d)
           AND risk_score >= :m
           AND (CAST(:rc AS TEXT) IS NULL OR rule_class = :rc)
+          AND (CAST(:rb AS TEXT) IS NULL OR risk_band = :rb)
         ORDER BY risk_score DESC LIMIT :l
     """
-    return rows(q, {"d": days, "l": limit, "m": min_score, "rc": rule_class})
+    return rows(q, {"d": days, "l": limit, "m": min_score, "rc": rule_class, "rb": risk_band})
 
 
 @app.get("/facilities")
@@ -70,7 +80,7 @@ def alerts(limit: int = Query(50, le=500)):
     return rows(q, {"l": limit})
 
 
-@app.get("/summary")
+@app.get("/summary", response_model=SummaryOut)
 def summary():
     return {
         "by_class": rows("SELECT rule_class AS name, count(*) AS n FROM hotspots GROUP BY 1 ORDER BY 2 DESC"),

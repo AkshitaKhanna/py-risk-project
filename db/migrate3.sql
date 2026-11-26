@@ -1,0 +1,5 @@
+ALTER TABLE hotspots
+    ADD COLUMN IF NOT EXISTS land_class VARCHAR(50) DEFAULT 'unknown',
+    ADD COLUMN IF NOT EXISTS ml_risk_prob DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS ml_pred_label VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS shap_top_feature VARCHAR(100);
