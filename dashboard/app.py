@@ -445,7 +445,7 @@ with tab_ml:
             st.info("Filter hotspots to inspect SHAP feature attribution counts.")
 
     st.divider()
-    st.subheader("5th-Semester AI/ML & Geospatial Architecture Summary")
+    st.subheader("AI/ML & Geospatial Architecture Summary")
     m1, m2, m3 = st.columns(3)
     with m1:
         st.markdown(
