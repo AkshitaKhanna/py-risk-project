@@ -221,8 +221,8 @@ def sync_firms(
 
     insert_q = text("""
         INSERT INTO hotspots (
-            source, latitude, longitude, geom, acq_ts, satellite, frp, brightness_k, confidence,
-            dist_facility_m, facility_id, days_30d, rule_class, risk_score, risk_band,
+            source, latitude, longitude, geom, geom_utm, acq_ts, satellite, frp, brightness_k,
+            confidence, dist_facility_m, facility_id, days_30d, rule_class, risk_score, risk_band,
             ml_pred_label, ml_risk_prob, shap_top_feature
         )
         SELECT
@@ -230,6 +230,7 @@ def sync_firms(
             :latitude,
             :longitude,
             ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326),
+            ST_Transform(ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326), 32643),
             CAST(:acq_ts AS timestamp),
             :satellite,
             :frp,
