@@ -1,3 +1,4 @@
+import os
 import folium
 import pandas as pd
 import requests
@@ -7,7 +8,10 @@ from streamlit_folium import st_folium
 st.set_page_config(page_title="PyRisk GIS Intelligence", layout="wide")
 st.title("PyRisk — Geospatial Fire Risk Intelligence Dashboard")
 
-API_URL = "http://127.0.0.1:8000"
+try:
+    API_URL = st.secrets["API_URL"].rstrip("/")
+except Exception:
+    API_URL = os.getenv("API_URL", "http://127.0.0.1:8000").rstrip("/")
 
 # Sidebar Filters
 st.sidebar.header("Risk Filters")
@@ -21,11 +25,12 @@ show_facilities = st.sidebar.checkbox("Show Industrial Facilities", value=True)
 
 # Fetch Data from FastAPI
 try:
-    summary = requests.get(f"{API_URL}/summary", timeout=5).json()
-    hotspots = requests.get(f"{API_URL}/hotspots?limit=500", timeout=10).json()
-    facilities = requests.get(f"{API_URL}/facilities?limit=300", timeout=10).json()
+    with st.spinner("Loading live hotspot intelligence (first load may take ~45s if API is waking up)..."):
+        summary = requests.get(f"{API_URL}/summary", timeout=60).json()
+        hotspots = requests.get(f"{API_URL}/hotspots?limit=500", timeout=60).json()
+        facilities = requests.get(f"{API_URL}/facilities?limit=300", timeout=60).json()
 except Exception as e:
-    st.error(f"Could not connect to FastAPI backend at {API_URL}. Start Uvicorn first. ({e})")
+    st.error(f"Could not connect to FastAPI backend at {API_URL}. ({e})")
     st.stop()
 
 # Extract counts from /summary response structure
