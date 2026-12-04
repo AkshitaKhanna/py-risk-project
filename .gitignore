@@ -5,14 +5,16 @@
 data/raw/
 data/interim/
 data/processed/
+*.xlsx
+pyrisk_dump.sql
 
 __pycache__/
 *.py[cod]
 *.egg-info/
+.pytest_cache/
 
 mlruns/
 mlartifacts/
-artifacts/
 
 .ipynb_checkpoints/
 .venv/

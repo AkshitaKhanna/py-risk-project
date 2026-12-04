@@ -1,0 +1,13 @@
+{
+  "best_model": "XGBoost (Regularized)",
+  "n_samples": 143,
+  "accuracy": 0.4615,
+  "macro_f1": 0.4221,
+  "weighted_f1": 0.4669,
+  "classes": [
+    "agricultural_burn",
+    "false_positive",
+    "industrial_flare",
+    "wildfire_vegetation"
+  ]
+}
