@@ -1,22 +1,64 @@
+import io
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fastapi import FastAPI, Query
+import pandas as pd
+import requests
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
-from configs.db import get_engine
+
 from api.schemas import HotspotOut, SummaryOut
+from configs.db import get_engine
 
 app = FastAPI(title="Pyrisk API")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 engine = get_engine()
+
+GUJARAT_BBOX = "68.1,20.1,74.5,24.7"
 
 
 def rows(q, params=None):
     with engine.connect() as c:
         return [dict(r) for r in c.execute(text(q), params or {}).mappings().all()]
+
+
+def _simple_risk_and_rule(frp: float, confidence_str: str, dist_m: float | None):
+    conf = (confidence_str or "").strip().lower()
+    near_facility = dist_m is not None and dist_m <= 5000
+
+    if frp >= 50 or (conf in ("h", "high") and near_facility):
+        return "Critical", min(0.99, round(0.75 + frp / 400.0, 4)), "HIGH_FRP_OR_NEAR_FACILITY"
+    if frp >= 15 or conf in ("n", "nominal") or near_facility:
+        return "Elevated", min(0.85, round(0.50 + frp / 120.0, 4)), "MODERATE_THERMAL_ALERT"
+    if frp >= 5:
+        return "Watch", 0.40, "LOW_FRP_DETECTION"
+    return "Routine", 0.20, "BASELINE_DETECTION"
+
+
+def _nearest_facility(conn, lat: float, lon: float):
+    q = text("""
+        SELECT id, ST_Distance(
+            geom::geography,
+            ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography
+        ) AS dist_m
+        FROM facilities
+        WHERE geom IS NOT NULL
+        ORDER BY geom <-> ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)
+        LIMIT 1
+    """)
+    row = conn.execute(q, {"lat": lat, "lon": lon}).mappings().first()
+    if not row:
+        return None, None
+    return row["id"], float(row["dist_m"]) if row["dist_m"] is not None else None
 
 
 @app.get("/health")
@@ -86,4 +128,132 @@ def summary():
         "by_class": rows("SELECT rule_class AS name, count(*) AS n FROM hotspots GROUP BY 1 ORDER BY 2 DESC"),
         "by_band": rows("SELECT risk_band AS name, count(*) AS n FROM hotspots GROUP BY 1 ORDER BY 2 DESC"),
         "latest": rows("SELECT max(acq_ts) AS latest, count(*) AS total FROM hotspots")[0],
+    }
+
+
+@app.post("/sync/firms")
+def sync_firms(
+    days: int = Query(1, ge=1, le=5),
+    source: str = Query("VIIRS_SNPP_NRT"),
+    x_sync_key: str | None = Header(default=None),
+):
+    expected_sync_key = os.getenv("SYNC_API_KEY")
+    if expected_sync_key and x_sync_key != expected_sync_key:
+        raise HTTPException(status_code=401, detail="Invalid X-Sync-Key")
+
+    map_key = os.getenv("FIRMS_MAP_KEY")
+    if not map_key:
+        raise HTTPException(status_code=500, detail="FIRMS_MAP_KEY is not set")
+
+    url = (
+        f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/"
+        f"{map_key}/{source}/{GUJARAT_BBOX}/{days}"
+    )
+
+    try:
+        resp = requests.get(url, timeout=30)
+        resp.raise_for_status()
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch NASA FIRMS data: {exc}")
+
+    text_body = resp.text.strip()
+    if not text_body or text_body.lower().startswith("invalid"):
+        return {"status": "ok", "fetched": 0, "inserted": 0, "skipped": 0}
+
+    df = pd.read_csv(io.StringIO(text_body))
+    if df.empty:
+        return {"status": "ok", "fetched": 0, "inserted": 0, "skipped": 0}
+
+    df["latitude"] = pd.to_numeric(df.get("latitude"), errors="coerce")
+    df["longitude"] = pd.to_numeric(df.get("longitude"), errors="coerce")
+    df = df.dropna(subset=["latitude", "longitude"])
+
+    df["frp"] = pd.to_numeric(df.get("frp"), errors="coerce").fillna(0.0)
+    bright_col = (
+        "bright_ti4"
+        if "bright_ti4" in df.columns
+        else ("brightness" if "brightness" in df.columns else None)
+    )
+    df["brightness_k"] = pd.to_numeric(df[bright_col], errors="coerce") if bright_col else None
+    df["acq_time_str"] = df.get("acq_time", "0000").astype(str).str.zfill(4)
+    df["acq_ts"] = pd.to_datetime(
+        df["acq_date"].astype(str)
+        + " "
+        + df["acq_time_str"].str[:2]
+        + ":"
+        + df["acq_time_str"].str[2:4],
+        errors="coerce",
+    )
+
+    inserted = 0
+    skipped = 0
+
+    insert_q = text("""
+        INSERT INTO hotspots (
+            latitude, longitude, acq_ts, satellite, frp, brightness_k, confidence,
+            dist_facility_m, facility_id, days_30d, rule_class, risk_score, risk_band,
+            ml_pred_label, ml_risk_prob, shap_top_feature
+        )
+        SELECT
+            :latitude, :longitude, :acq_ts, :satellite, :frp, :brightness_k, :confidence,
+            :dist_facility_m, :facility_id, :days_30d, :rule_class, :risk_score, :risk_band,
+            :ml_pred_label, :ml_risk_prob, :shap_top_feature
+        WHERE NOT EXISTS (
+            SELECT 1 FROM hotspots h
+            WHERE ABS(h.latitude - :latitude) < 0.0001
+              AND ABS(h.longitude - :longitude) < 0.0001
+              AND h.acq_ts = :acq_ts
+        )
+    """)
+
+    with engine.begin() as conn:
+        for _, r in df.iterrows():
+            lat = float(r["latitude"])
+            lon = float(r["longitude"])
+            acq_ts = None if pd.isna(r["acq_ts"]) else r["acq_ts"].to_pydatetime()
+            frp = float(r["frp"])
+            conf_val = str(r.get("confidence", ""))
+            sat_val = str(r.get("satellite", source))
+            bright_val = (
+                None
+                if bright_col is None or pd.isna(r["brightness_k"])
+                else float(r["brightness_k"])
+            )
+
+            fac_id, dist_m = _nearest_facility(conn, lat, lon)
+            risk_band, risk_score, rule_class = _simple_risk_and_rule(frp, conf_val, dist_m)
+
+            res = conn.execute(
+                insert_q,
+                {
+                    "latitude": lat,
+                    "longitude": lon,
+                    "acq_ts": acq_ts,
+                    "satellite": sat_val,
+                    "frp": frp,
+                    "brightness_k": bright_val,
+                    "confidence": conf_val,
+                    "dist_facility_m": dist_m,
+                    "facility_id": fac_id,
+                    "days_30d": days,
+                    "rule_class": rule_class,
+                    "risk_score": risk_score,
+                    "risk_band": risk_band,
+                    "ml_pred_label": risk_band,
+                    "ml_risk_prob": risk_score,
+                    "shap_top_feature": "frp" if frp >= 15 else "dist_facility_m",
+                },
+            )
+            if res.rowcount and res.rowcount > 0:
+                inserted += 1
+            else:
+                skipped += 1
+
+    return {
+        "status": "ok",
+        "source": source,
+        "days": days,
+        "fetched": int(len(df)),
+        "inserted": inserted,
+        "skipped": skipped,
     }
