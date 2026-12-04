@@ -24,7 +24,17 @@ def get_api_url() -> str:
     return os.getenv("API_URL", "https://pyrisk-api.onrender.com").rstrip("/")
 
 
+def get_sync_key() -> str:
+    try:
+        if "SYNC_API_KEY" in st.secrets:
+            return str(st.secrets["SYNC_API_KEY"]).strip()
+    except Exception:
+        pass
+    return os.getenv("SYNC_API_KEY", "").strip()
+
+
 API_URL = get_api_url()
+SYNC_API_KEY = get_sync_key()
 
 RISK_COLORS = {
     "Critical": "#EF4444",
@@ -257,8 +267,36 @@ with h_col1:
     )
 with h_col2:
     if st.button("Refresh Live Feed", icon=":material/refresh:", use_container_width=True):
+        headers = {"x-sync-key": SYNC_API_KEY} if SYNC_API_KEY else {}
+        with st.spinner("Syncing NASA FIRMS detections & refreshing feed..."):
+            try:
+                sync_resp = requests.post(
+                    f"{API_URL}/sync/firms",
+                    params={"days": 1, "source": "VIIRS_NOAA20_NRT"},
+                    headers=headers,
+                    timeout=65,
+                )
+                if sync_resp.status_code == 200:
+                    st.session_state["last_sync_info"] = sync_resp.json()
+                else:
+                    st.session_state["last_sync_error"] = (
+                        f"Live sync returned {sync_resp.status_code}: {sync_resp.text[:160]}"
+                    )
+            except requests.exceptions.RequestException as exc:
+                st.session_state["last_sync_error"] = f"Live sync request failed: {exc}"
         st.cache_data.clear()
         st.rerun()
+
+if "last_sync_info" in st.session_state:
+    s_info = st.session_state.pop("last_sync_info")
+    st.success(
+        f"NASA FIRMS Sync ({s_info.get('source', 'VIIRS_NOAA20_NRT')}): "
+        f"Fetched {s_info.get('fetched', 0)} • "
+        f"Inserted {s_info.get('inserted', 0)} new • "
+        f"Skipped {s_info.get('skipped', 0)} duplicates"
+    )
+elif "last_sync_error" in st.session_state:
+    st.warning(st.session_state.pop("last_sync_error"))
 
 # --- Sidebar Controls ---
 with st.sidebar:
