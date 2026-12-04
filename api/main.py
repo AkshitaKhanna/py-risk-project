@@ -221,11 +221,12 @@ def sync_firms(
 
     insert_q = text("""
         INSERT INTO hotspots (
-            latitude, longitude, acq_ts, satellite, frp, brightness_k, confidence,
+            source, latitude, longitude, acq_ts, satellite, frp, brightness_k, confidence,
             dist_facility_m, facility_id, days_30d, rule_class, risk_score, risk_band,
             ml_pred_label, ml_risk_prob, shap_top_feature
         )
         SELECT
+            :source,
             :latitude,
             :longitude,
             CAST(:acq_ts AS timestamp),
@@ -275,6 +276,7 @@ def sync_firms(
             res = conn.execute(
                 insert_q,
                 {
+                    "source": str(source),
                     "latitude": lat,
                     "longitude": lon,
                     "acq_ts": acq_ts,
