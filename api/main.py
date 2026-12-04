@@ -31,6 +31,28 @@ def rows(q, params=None):
         return [dict(r) for r in c.execute(text(q), params or {}).mappings().all()]
 
 
+def _confidence_to_smallint(conf_str: str) -> int | None:
+    c = (conf_str or "").strip().lower()
+    if not c:
+        return None
+    mapping = {
+        "l": 30,
+        "low": 30,
+        "n": 50,
+        "nominal": 50,
+        "m": 50,
+        "medium": 50,
+        "h": 90,
+        "high": 90,
+    }
+    if c in mapping:
+        return mapping[c]
+    try:
+        return int(float(c))
+    except ValueError:
+        return None
+
+
 def _simple_risk_and_rule(frp: float, confidence_str: str, dist_m: float | None):
     conf = (confidence_str or "").strip().lower()
     near_facility = dist_m is not None and dist_m <= 5000
@@ -177,7 +199,11 @@ def sync_firms(
     df["brightness_k"] = pd.to_numeric(df[bright_col], errors="coerce") if bright_col else None
 
     if "acq_date" in df.columns:
-        acq_time_series = df["acq_time"] if "acq_time" in df.columns else pd.Series(["0000"] * len(df), index=df.index)
+        acq_time_series = (
+            df["acq_time"]
+            if "acq_time" in df.columns
+            else pd.Series(["0000"] * len(df), index=df.index)
+        )
         acq_time_str = acq_time_series.fillna("0000").astype(str).str.zfill(4)
         df["acq_ts"] = pd.to_datetime(
             df["acq_date"].astype(str)
@@ -234,7 +260,8 @@ def sync_firms(
             lon = float(r["longitude"])
             acq_ts = None if pd.isna(r["acq_ts"]) else r["acq_ts"].to_pydatetime()
             frp = float(r["frp"])
-            conf_val = "" if pd.isna(r.get("confidence")) else str(r.get("confidence"))
+            raw_conf = "" if pd.isna(r.get("confidence")) else str(r.get("confidence")).strip()
+            conf_db = _confidence_to_smallint(raw_conf)
             sat_val = str(source) if pd.isna(r.get("satellite")) else str(r.get("satellite"))
             bright_val = (
                 None
@@ -243,7 +270,7 @@ def sync_firms(
             )
 
             fac_id, dist_m = _nearest_facility(conn, lat, lon)
-            risk_band, risk_score, rule_class = _simple_risk_and_rule(frp, conf_val, dist_m)
+            risk_band, risk_score, rule_class = _simple_risk_and_rule(frp, raw_conf, dist_m)
 
             res = conn.execute(
                 insert_q,
@@ -254,7 +281,7 @@ def sync_firms(
                     "satellite": sat_val,
                     "frp": frp,
                     "brightness_k": bright_val,
-                    "confidence": conf_val,
+                    "confidence": conf_db,
                     "dist_facility_m": dist_m,
                     "facility_id": fac_id,
                     "days_30d": int(days),
