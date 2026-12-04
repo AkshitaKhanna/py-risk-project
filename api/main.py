@@ -161,11 +161,11 @@ def sync_firms(
         return {"status": "ok", "fetched": 0, "inserted": 0, "skipped": 0}
 
     df = pd.read_csv(io.StringIO(text_body))
-    if df.empty:
+    if df.empty or "latitude" not in df.columns or "longitude" not in df.columns:
         return {"status": "ok", "fetched": 0, "inserted": 0, "skipped": 0}
 
-    df["latitude"] = pd.to_numeric(df.get("latitude"), errors="coerce")
-    df["longitude"] = pd.to_numeric(df.get("longitude"), errors="coerce")
+    df["latitude"] = pd.to_numeric(df["latitude"], errors="coerce")
+    df["longitude"] = pd.to_numeric(df["longitude"], errors="coerce")
     df = df.dropna(subset=["latitude", "longitude"])
 
     df["frp"] = pd.to_numeric(df.get("frp"), errors="coerce").fillna(0.0)
@@ -175,15 +175,20 @@ def sync_firms(
         else ("brightness" if "brightness" in df.columns else None)
     )
     df["brightness_k"] = pd.to_numeric(df[bright_col], errors="coerce") if bright_col else None
-    df["acq_time_str"] = df.get("acq_time", "0000").astype(str).str.zfill(4)
-    df["acq_ts"] = pd.to_datetime(
-        df["acq_date"].astype(str)
-        + " "
-        + df["acq_time_str"].str[:2]
-        + ":"
-        + df["acq_time_str"].str[2:4],
-        errors="coerce",
-    )
+
+    if "acq_date" in df.columns:
+        acq_time_series = df["acq_time"] if "acq_time" in df.columns else pd.Series(["0000"] * len(df), index=df.index)
+        acq_time_str = acq_time_series.fillna("0000").astype(str).str.zfill(4)
+        df["acq_ts"] = pd.to_datetime(
+            df["acq_date"].astype(str)
+            + " "
+            + acq_time_str.str[:2]
+            + ":"
+            + acq_time_str.str[2:4],
+            errors="coerce",
+        )
+    else:
+        df["acq_ts"] = pd.NaT
 
     inserted = 0
     skipped = 0
@@ -195,14 +200,31 @@ def sync_firms(
             ml_pred_label, ml_risk_prob, shap_top_feature
         )
         SELECT
-            :latitude, :longitude, :acq_ts, :satellite, :frp, :brightness_k, :confidence,
-            :dist_facility_m, :facility_id, :days_30d, :rule_class, :risk_score, :risk_band,
-            :ml_pred_label, :ml_risk_prob, :shap_top_feature
+            :latitude,
+            :longitude,
+            CAST(:acq_ts AS timestamp),
+            :satellite,
+            :frp,
+            :brightness_k,
+            :confidence,
+            :dist_facility_m,
+            :facility_id,
+            :days_30d,
+            :rule_class,
+            :risk_score,
+            :risk_band,
+            :ml_pred_label,
+            :ml_risk_prob,
+            :shap_top_feature
         WHERE NOT EXISTS (
-            SELECT 1 FROM hotspots h
+            SELECT 1
+            FROM hotspots h
             WHERE ABS(h.latitude - :latitude) < 0.0001
               AND ABS(h.longitude - :longitude) < 0.0001
-              AND h.acq_ts = :acq_ts
+              AND (
+                  (h.acq_ts IS NULL AND CAST(:acq_ts AS timestamp) IS NULL)
+                  OR h.acq_ts = CAST(:acq_ts AS timestamp)
+              )
         )
     """)
 
@@ -212,8 +234,8 @@ def sync_firms(
             lon = float(r["longitude"])
             acq_ts = None if pd.isna(r["acq_ts"]) else r["acq_ts"].to_pydatetime()
             frp = float(r["frp"])
-            conf_val = str(r.get("confidence", ""))
-            sat_val = str(r.get("satellite", source))
+            conf_val = "" if pd.isna(r.get("confidence")) else str(r.get("confidence"))
+            sat_val = str(source) if pd.isna(r.get("satellite")) else str(r.get("satellite"))
             bright_val = (
                 None
                 if bright_col is None or pd.isna(r["brightness_k"])
@@ -235,12 +257,12 @@ def sync_firms(
                     "confidence": conf_val,
                     "dist_facility_m": dist_m,
                     "facility_id": fac_id,
-                    "days_30d": days,
+                    "days_30d": int(days),
                     "rule_class": rule_class,
-                    "risk_score": risk_score,
+                    "risk_score": float(risk_score),
                     "risk_band": risk_band,
                     "ml_pred_label": risk_band,
-                    "ml_risk_prob": risk_score,
+                    "ml_risk_prob": float(risk_score),
                     "shap_top_feature": "frp" if frp >= 15 else "dist_facility_m",
                 },
             )
