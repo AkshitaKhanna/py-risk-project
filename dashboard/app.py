@@ -375,6 +375,11 @@ k2.metric("Critical Alerts", f"{by_band_map.get('Critical', 0):,}")
 k3.metric("Elevated Alerts", f"{by_band_map.get('Elevated', 0):,}")
 k4.metric("Watch Alerts", f"{by_band_map.get('Watch', 0):,}")
 
+# --- Team Roll Number Cards ---
+r1, r2 = st.columns(2)
+r1.metric("Akshita Khanna", "2024A6R029")
+r2.metric("Rohit Singh", "2024A6R040")
+
 # --- Top Priority Alert Banner ---
 if alerts_data:
     top_a = alerts_data[0]
