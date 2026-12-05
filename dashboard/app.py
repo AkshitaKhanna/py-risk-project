@@ -369,17 +369,45 @@ latest_info = summary_data.get("latest", {})
 total_indexed = int(latest_info.get("total", len(hotspots_df)))
 latest_ts = str(latest_info.get("latest", "N/A"))[:19].replace("T", " ")
 
-k1, k2, k3, k4 = st.columns(4)
-k1.metric("Total Indexed Hotspots", f"{total_indexed:,}", help=f"Latest record: {latest_ts}")
-k2.metric("Critical Alerts", f"{by_band_map.get('Critical', 0):,}")
-k3.metric("Elevated Alerts", f"{by_band_map.get('Elevated', 0):,}")
-k4.metric("Watch Alerts", f"{by_band_map.get('Watch', 0):,}")
+k1, team_col, k2, k3, k4 = st.columns([1, 1.35, 1, 1, 1])
 
-# --- Team Roll Number Cards ---
-r1, r2 = st.columns(2)
-r1.metric("Akshita Khanna", "2024A6R029")
-r2.metric("Rohit Singh", "2024A6R040")
+with k1:
+    st.metric("Total Indexed Hotspots", f"{total_indexed:,}", help=f"Latest record: {latest_ts}")
 
+with team_col:
+    st.markdown(
+        """
+        <div style="
+            background-color: #131C31;
+            border: 1px solid #23304A;
+            border-radius: 12px;
+            padding: 0.72rem 0.9rem;
+            min-height: 82px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            gap: 0.25rem;
+        ">
+            <div style="font-size: 0.72rem; color: #94A3B8; text-transform: uppercase; letter-spacing: 0.04em;">
+                Project Team
+            </div>
+            <div style="font-size: 0.86rem; color: #F8FAFC; font-weight: 600; white-space: nowrap;">
+                Akshita Khanna <span style="color: #94A3B8; font-weight: 400;">(2024A6R029)</span>
+            </div>
+            <div style="font-size: 0.86rem; color: #F8FAFC; font-weight: 600; white-space: nowrap;">
+                Rohit Singh <span style="color: #94A3B8; font-weight: 400;">(2024A6R040)</span>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with k2:
+    st.metric("Critical Alerts", f"{by_band_map.get('Critical', 0):,}")
+with k3:
+    st.metric("Elevated Alerts", f"{by_band_map.get('Elevated', 0):,}")
+with k4:
+    st.metric("Watch Alerts", f"{by_band_map.get('Watch', 0):,}")
 # --- Top Priority Alert Banner ---
 if alerts_data:
     top_a = alerts_data[0]
