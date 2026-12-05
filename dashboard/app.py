@@ -369,13 +369,16 @@ latest_info = summary_data.get("latest", {})
 total_indexed = int(latest_info.get("total", len(hotspots_df)))
 latest_ts = str(latest_info.get("latest", "N/A"))[:19].replace("T", " ")
 
-k1, k2, r1, r2, k3, k4 = st.columns(6)
+k1, k2, k3, k4 = st.columns(4)
 k1.metric("Total Indexed Hotspots", f"{total_indexed:,}", help=f"Latest record: {latest_ts}")
 k2.metric("Critical Alerts", f"{by_band_map.get('Critical', 0):,}")
-r1.metric("Akshita Khanna", "2024A6R029")
-r2.metric("Rohit Singh", "2024A6R040")
 k3.metric("Elevated Alerts", f"{by_band_map.get('Elevated', 0):,}")
 k4.metric("Watch Alerts", f"{by_band_map.get('Watch', 0):,}")
+
+# --- Team Roll Number Cards ---
+r1, r2 = st.columns(2)
+r1.metric("Akshita Khanna", "2024A6R029")
+r2.metric("Rohit Singh", "2024A6R040")
 
 # --- Top Priority Alert Banner ---
 if alerts_data:
